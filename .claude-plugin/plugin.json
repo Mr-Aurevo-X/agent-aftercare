@@ -1,0 +1,7 @@
+{
+  "name": "aftercare",
+  "version": "0.1.0",
+  "description": "Six skills for after the AI has worked: what it did, what it left unfinished, what to undo, and what must stay private.",
+  "license": "MIT",
+  "keywords": ["claude-code", "agent-skills", "audit", "history", "recovery", "privacy"]
+}

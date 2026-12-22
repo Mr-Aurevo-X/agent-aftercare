@@ -1,0 +1,6 @@
+{
+  "name": "agent-aftercare",
+  "description": "Six skills for after the AI has worked.",
+  "owner": { "name": "agent-aftercare contributors" },
+  "plugins": [{ "name": "aftercare", "source": "./", "description": "Six skills for after the AI has worked." }]
+}
