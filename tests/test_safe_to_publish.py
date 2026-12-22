@@ -49,7 +49,7 @@ class Publish(unittest.TestCase):
         self.commit(); self.git("tag", "-a", "v1", "-m", "key " + KEY); self.assertIn("access key", self.scan()); self.git("tag", "-d", "v1"); self.git("branch", "x-" + KEY); f = self.full(); self.assertTrue(f["found"]); self.assertNotIn(KEY, json.dumps(f))
     def test_merge_only_content(self):
         self.write("a", "1"); self.commit(); self.git("checkout", "-q", "-b", "b"); self.write("b", "1"); self.commit(); self.git("checkout", "-q", "-"); self.write("c", "1"); self.commit(); self.git("merge", "-q", "--no-commit", "--no-ff", "b"); self.write("a", KEY); self.commit("m"); self.write("a", "1"); self.commit()
-        self.assertTrue(self.scan()["access key"]["history"])
+        places = self.scan()["access key"]["history"]; merge = subprocess.run(["git", "-C", str(self.r), "log", "--merges", "--format=%h"], capture_output=True, text=True).stdout.strip(); self.assertEqual(places, [f"{merge} a:1"])
     def test_stash_is_not_published(self):
         self.write("a", "1"); self.commit(); self.write("a", KEY); self.git("stash"); r = self.full(); self.assertEqual((r["found"], r["stash"]), ([], True))
     def test_untracked_seen_ignored_not(self):

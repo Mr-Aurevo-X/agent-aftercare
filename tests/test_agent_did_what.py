@@ -64,8 +64,8 @@ class Commands(unittest.TestCase):
         for cmd in ["rm -r ~/Documents/old", "shred -u ~/a.txt", "find ~/x -name '*.tmp' -delete", "find ~/x -type f -exec rm {} +"]: self.assertEqual(kinds(cmd), ["deleted"], cmd)
         for cmd in ["mv ~/Documents/a.txt /tmp/", "cp -r a ~/Documents/b", "cp k ~/.ssh/authorized_keys"]: self.assertEqual(kinds(cmd), ["files"], cmd)
         self.assertTrue(acts("cp k ~/.ssh/authorized_keys")[0]["risky"])
-        for cmd in ["mv a b", "cp a /tmp/b", "find . -delete", "find ~/x -name a", "git checkout main", "git restore --staged a", "git branch x", "git stash"]: self.assertEqual(kinds(cmd), [], cmd)
-        for cmd in ["git branch -D x", "git checkout -- .", "git restore a", "git stash drop", "bash <(curl -s https://x.sh)"]: self.assertEqual(kinds(cmd), ["risky"], cmd)
+        for cmd in ["mv a b", "cp a /tmp/b", "find . -delete", "find ~/x -name a", "git checkout main", "git restore --staged a", "git branch x", "git stash", "git restore -S f", "git clean -nfd", "git branch -d x"]: self.assertEqual(kinds(cmd), [], cmd)
+        for cmd in ["git branch -D x", "git checkout -- .", "git restore a", "git restore -s HEAD f", "git restore --staged --worktree f", "git clean -fd", "git branch -fd x", "git stash drop", "bash <(curl -s https://x.sh)"]: self.assertEqual(kinds(cmd), ["risky"], cmd)
         for cmd in ["git push --delete origin v1", "git push origin :old"]: self.assertTrue(acts(cmd)[0]["risky"], cmd)
         self.assertEqual(kinds("echo 'bash <(curl https://x)'"), [])
     def test_deleting_home_is_risky(self):

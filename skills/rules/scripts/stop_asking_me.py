@@ -13,7 +13,7 @@ def words(pattern): return re.compile(rf"\b(?:{pattern})\b", re.I)
 # First match wins. Guarded topics come first: they are hard to undo or reach other people.
 TOPICS = {
     "pay": dict(guarded=True, find=words(r"pay(er|e|ez|ing|ment)?|paie\w*|ach[eè]t\w*|purchas\w*|buy|checkout|passe[rz]? (la|une|cette) commande")),
-    "delete": dict(guarded=True, find=words(r"supprim\w*|effac\w*|[ée]cras\w*|nettoy\w*|nettoi\w*|purge\w*|delet\w*|remov\w*|wip(e|ing)|overwrit\w*|clean up|reset|drop\w*|rm|rmdir|truncat\w*|git clean|force\w*|forc\w*")),
+    "delete": dict(guarded=True, find=words(r"supprim\w*|effac\w*|[ée]cras\w*|nettoy\w*|nettoi\w*|purge\w*|delet\w*|remov\w*|wip(e|ing)|overwrit\w*|clean up|reset|drop(ped|ping)?(?= .{0,20}\b(table|database|base|column|index|schema|collection|stash|branch|commit)s?\b)|rm(?= -| \S*[/.~*])|rmdir|truncat\w*|git clean|forc(e|er|ing|e[- ]push\w*)(?!-)")),
     "security": dict(guarded=True, find=words(r"mots? de passe|passwords?|antivirus|pare-feu|firewall|permissions?|d[ée]sactiv\w*|disabl\w*|sudo")),
     "send": dict(guarded=True, find=words(r"envoi\w*|envoy\w*|send\w*|e-?mails?|reply to|post(e|er|ing)?(?!-)")),
     "publish": dict(guarded=True, find=words(r"publi\w*|pouss\w*|push\w*|releas\w*|en ligne|d[ée]plo\w*|merg\w*|fusionn\w*|PRs?|pull requests?|upload\w*")),
@@ -33,7 +33,7 @@ APPROVAL = words(r"c.est (tr[èe]s )?(bien|bon|parfait)|parfait|that.s (fine|goo
 STOP = re.compile(r"(ne|n.)\s*(me |m.)?(re)?(pose|demande)\w*\s*(plus|pas)\b|arr[êe]te\w* de (me )?(re)?(demander|poser)|sans (me )?(re)?demander|(stop|quit) asking|(don.?t|do not|never) ask|without asking", re.I)
 CONDITION = words(r"mais|sauf|sans|par contre|d.abord|avant|seulement|but|except|without|only|first|unless|si|if")
 
-NEGATION = words(r"ne \S+ pas|n.\w+ pas|pas|not|don.?t|never|jamais|rien")
+NEGATION = words(r"ne \S+ pas|n.\w+ pas|pas|not|don.?t|never|jamais|rien|stop|wait|hold on|cancel|non|no|nope|nan|arr[êe]te\w*|attends|annul\w*|laisse|later|tomorrow|plus tard|demain")
 
 def topic_of(question): return next(name for name, t in TOPICS.items() if t["find"].search(question))
 
@@ -51,13 +51,20 @@ def reply_kind(reply, question):
     return "other"
 
 # ---------- text ----------
-KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass)"
+KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private|encryption|signing|master|auth|account)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass(?![\w-]))"
 VALUE = r"(?!\*\*\*)(?:\\?\"[^\"\r\n]*\"?|\\?'[^'\r\n]*'?|[^\s\"'&;]+)"
 SECRETS = [      # each starts at a fixed word and has bounded repeats, so long lines stay quick
     (re.compile(r"-----BEGIN[^-\r\n]{0,60}PRIVATE KEY[^-\r\n]{0,20}-----.*?(-----END[^-\r\n]{0,60}-----|$(?![\s\S]))", re.S), "***"),
-    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/@]{1,300}@"), r"\1***@"),
-    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_)[\w\-.]{12,}"), "***"),
-    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}[\w\-.=+/~]{6,}"), r"\1 ***"),
+    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/]{1,300}@"), r"\1***@"),
+    (re.compile(r"(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)[\w/-]{10,300}"), r"\1***"),
+    (re.compile(r"(?i)(\bauthorization\\?[\"']?\s{0,5}[:=]\s{0,5}[\"']?(?:(?:bearer|basic|token|digest)\s{1,5})?)" + VALUE), r"\1***"),
+    (re.compile(r"(\s-u\s{0,5}[\"']?[^\s:\"']{1,100}:)" + VALUE), r"\1***"),                       # curl -u name:password
+    (re.compile(r"(?i)(\b(?:mysql\w{0,10}|mariadb)\b[^\n|;&]{0,200}?\s-p)" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(\b(?:sshpass|docker\s{1,5}login\b[^\n|;&]{0,200}?)\s{1,5}-p\s{0,5})" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(ConvertTo-SecureString(?:\s{1,5}-\w{1,20}){0,3}\s{1,5})" + VALUE), r"\1***"),
+    (re.compile(r"([\w.-]{1,64}:)[^\s\"']{1,200}(?=[\"']?\s{0,5}\|\s{0,5}(?:sudo\s{1,5})?chpasswd)"), r"\1***"),
+    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_|ya29\.|SG\.|shp[a-z]{2}_|dop_v1_)[\w\-.]{12,}"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}(?=\S{0,200}[\d=+]|\S{16})[\w\-.=+/~]{6,}"), r"\1 ***"),
     (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,200}\\?[\"']?\s{0,20}(?:=>|:=|[=:])\s{0,20})" + VALUE), r"\1***"),
     (re.compile(r"(?i)(" + KEYWORD + r"\s{1,5}(?:is|est)\s{1,5}:?\s{0,5})(?=\S{0,200}\d)" + VALUE), r"\1***"),
     (re.compile(r"(?i)((?<![\w-])--?[\w-]{0,60}?" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),

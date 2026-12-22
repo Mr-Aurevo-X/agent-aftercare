@@ -25,7 +25,7 @@ EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){0,6}
 NOT_PRIVATE = re.compile(r"(?i)noreply|no-reply|\[bot\]|^cursoragent@cursor\.com$|@(?:[\w-]+\.)*example\.|@(?:[\w-]+\.)*(?:test|invalid|localhost|local)$|^git@|\.(?:png|jpe?g|gif|svg|webp|js|css|py|md)$")
 HOME = re.compile(r"(?:[A-Za-z]:[\\/]{1,4}(?i:users)[\\/]{1,4}|(?<![\w.])/(?:mnt/)?[a-z]/Users/)([\w.-]{1,64})|(?<![\w.])/(?:home|Users)/([\w.-]{1,64})(?=/)")       # "/home/news" alone is a web page
 COMMON = {"public", "default", "user", "users", "username", "name", "you", "me", "runner", "runneradmin", "shared", "admin", "administrator", "root", "test", "example", "alice", "bob", "ubuntu", "vscode", "node", "app",
-          "youruser", "yourname", "your-name", "your_name", "yourusername", "your-username", "someone", "pi", "git", "vagrant", "jenkins", "circleci", "linuxbrew", "coder", "gitpod", "codespace", "..."}
+          "youruser", "yourname", "your-name", "your_name", "yourusername", "your-username", "someone", "pi", "git", "vagrant", "jenkins", "circleci", "linuxbrew", "coder", "gitpod", "codespace", "dashboard", "list", "api", "index", "profile", "settings", "login", "new", "edit", "search", "page", "pages", "assets", "static", "news", "..."}
 RISKY_FILE = re.compile(r"(?i)^(?!.*\.(?:example|sample|template|dist)$)(?:.*/)?(\.env(\.[\w.-]+)?|id_(rsa|ed25519|ecdsa|dsa)|[^/]+\.(pem|pfx|p12|jks|keystore|kdbx|ppk|ovpn)|credentials(\.json)?|\.netrc|\.npmrc|\.pypirc|[^/]+\.(sqlite3?|db|dmp|har))$")
 ORDER = ["private key", "access key", "webhook", "login token", "password in a link", "password or secret", "risky file", "your e-mail", "your word", "home folder", "e-mail"]
 MAX = 10_000_000
@@ -200,10 +200,10 @@ def scan(repo, search):
     # 4. Say in which commit the first places appeared.
     ask = [oid for oid, places in history.items() if any(spot.index(place) < 4 for spot, place in places)][:80]
     with ThreadPoolExecutor(6) as pool:
-        for oid, commit in zip(ask, pool.map(lambda o: git(repo, "log", *ALL, "--no-renames", f"--find-object={o}", "--format=%h").split("\n")[-1], ask)):
+        for oid, commit in zip(ask, pool.map(lambda o: git(repo, "log", *ALL, "-m", "--no-renames", f"--find-object={o}", "--format=%h").split("\n")[-1], ask)):
             for spot, place in history[oid]:
                 if commit and place in spot: spot[spot.index(place)] = f"{commit} {place}"
-    return dict(repo=str(repo), files=len(tracked | extra), commits=count, versions=len(names), missing=missing, authors=sorted(mask("your word", a) for a in authors), shallow=git(repo, "rev-parse", "--is-shallow-repository") == "true",
+    return dict(repo=search.hide(Path(repo).name), files=len(tracked | extra), commits=count, versions=len(names), missing=missing, authors=sorted(mask("your word", a) for a in authors), shallow=git(repo, "rev-parse", "--is-shallow-repository") == "true",
                 stash=bool(git(repo, "rev-parse", "-q", "--verify", "refs/stash")), skipped=skipped, binary=sorted(binary), found=sorted(found.values(), key=lambda f: ORDER.index(f["kind"])))
 
 def show(r):
@@ -245,7 +245,7 @@ def main():
         try: user = getpass.getuser()
         except Exception: user = ""
         # The account name and the home folder name can differ. A name already used as the public author or in the remote is no news.
-        public = (git(top, "log", "--all", "--format=%an") + "\n" + git(top, "remote", "-v")).lower()
+        public = (git(top, "log", "--all", "--format=%an%n%cn") + "\n" + git(top, "remote", "-v")).lower()
         words = o.word + [w for w in {user, Path.home().name, git(top, "config", "--global", "user.name"), git(top, "config", "user.name")} if len(w) > 3 and w.lower() not in COMMON and w.lower() not in public]
         r = scan(top, Search([e for e in own if "noreply" not in e], words))
     except Exception as e: print(f"Check NOT completed: {e if isinstance(e, GitError) else type(e).__name__}", file=sys.stderr); sys.exit(2)     # never 1: that means "found"

@@ -52,7 +52,7 @@ class LooseEnds(unittest.TestCase):
         self.assertEqual(self.one(say("go"), plan("in_progress", "pending", "pending"), tick(done=[1, 2], start=3))["steps"], [])
         self.assertEqual(self.one(say("go"), agent(tool="TaskCreate", data={"subject": "a"}), agent(tool="TaskCreate", data={"subject": "b"}), agent(tool="TaskUpdate", data={"taskId": "1", "status": "completed"}))["steps"], ["b"])
     def test_left_over_words(self):
-        for text in ("Il reste à tester sur Mac.", "Je n'ai pas testé Linux.", "The Mac build is untested.", "None of the tests failed and the remaining 2 tests are slow.", "TODO: publish", "I have not run the slow tests.", "Rien n'est encore publié, c'est en attente."):
+        for text in ("Il reste à tester sur Mac.", "Je n'ai pas testé Linux.", "The Mac build is untested.", "None of the tests failed and the remaining 2 tests are slow.", "TODO: publish", "There are no follow-ups, but 2 tests remain untested.", "I have not run the slow tests.", "Rien n'est encore publié, c'est en attente."):
             with self.subTest(text): self.assertEqual(len(self.one(say("go"), agent(text))["left"]), 1)
         for text in ("Tout est fait.", "Le reste est propre.", "```\nTODO x\n```", "All tests pass.", "Il ne reste aucune modification en attente.", "Rien en attente.", "There are no remaining failures.", "Il reste de la marge.", "Il reste uniquement sur ton PC.", "Pourquoi ce n'est pas encore construit", "Remaining: none.", "**Follow-ups:** nothing.", "Reste à faire : rien.", "I updated the todo list."):
             with self.subTest(text): self.assertEqual(self.one(say("go"), agent(text))["left"], [])

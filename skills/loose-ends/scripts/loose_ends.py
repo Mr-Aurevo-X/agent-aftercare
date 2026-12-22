@@ -5,13 +5,20 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass)"
+KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private|encryption|signing|master|auth|account)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass(?![\w-]))"
 VALUE = r"(?!\*\*\*)(?:\\?\"[^\"\r\n]*\"?|\\?'[^'\r\n]*'?|[^\s\"'&;]+)"
 SECRETS = [      # each starts at a fixed word and has bounded repeats, so long lines stay quick
     (re.compile(r"-----BEGIN[^-\r\n]{0,60}PRIVATE KEY[^-\r\n]{0,20}-----.*?(-----END[^-\r\n]{0,60}-----|$(?![\s\S]))", re.S), "***"),
-    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/@]{1,300}@"), r"\1***@"),
-    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_)[\w\-.]{12,}"), "***"),
-    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}[\w\-.=+/~]{6,}"), r"\1 ***"),
+    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/]{1,300}@"), r"\1***@"),
+    (re.compile(r"(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)[\w/-]{10,300}"), r"\1***"),
+    (re.compile(r"(?i)(\bauthorization\\?[\"']?\s{0,5}[:=]\s{0,5}[\"']?(?:(?:bearer|basic|token|digest)\s{1,5})?)" + VALUE), r"\1***"),
+    (re.compile(r"(\s-u\s{0,5}[\"']?[^\s:\"']{1,100}:)" + VALUE), r"\1***"),                       # curl -u name:password
+    (re.compile(r"(?i)(\b(?:mysql\w{0,10}|mariadb)\b[^\n|;&]{0,200}?\s-p)" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(\b(?:sshpass|docker\s{1,5}login\b[^\n|;&]{0,200}?)\s{1,5}-p\s{0,5})" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(ConvertTo-SecureString(?:\s{1,5}-\w{1,20}){0,3}\s{1,5})" + VALUE), r"\1***"),
+    (re.compile(r"([\w.-]{1,64}:)[^\s\"']{1,200}(?=[\"']?\s{0,5}\|\s{0,5}(?:sudo\s{1,5})?chpasswd)"), r"\1***"),
+    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_|ya29\.|SG\.|shp[a-z]{2}_|dop_v1_)[\w\-.]{12,}"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}(?=\S{0,200}[\d=+]|\S{16})[\w\-.=+/~]{6,}"), r"\1 ***"),
     (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,200}\\?[\"']?\s{0,20}(?:=>|:=|[=:])\s{0,20})" + VALUE), r"\1***"),
     (re.compile(r"(?i)(" + KEYWORD + r"\s{1,5}(?:is|est)\s{1,5}:?\s{0,5})(?=\S{0,200}\d)" + VALUE), r"\1***"),
     (re.compile(r"(?i)((?<![\w-])--?[\w-]{0,60}?" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),
@@ -22,7 +29,7 @@ LEFT = re.compile(r"(?i)\b(il (te |vous |me )?reste (donc |encore |aussi |surtou
                   r"non (test|v[ée]rifi)[ée]|[àa] faire (de ton|par toi|[àa] la main)|en attente|en suspens|not yet|still (needs?|to do|open|missing)|"
                   r"(have|has|did)(n.t| not) (yet |been )?(test|verif|tried|run|check|touch)\w*|remaining|follow-?ups?|left to do|untested|todo(?=\s*:))\b")
 
-NOTHING = re.compile(r"(?i)\bne reste (aucune?|rien|plus (rien|aucune?))|\b(aucune?|rien|nothing|no|none)\s+(\w+\s+){0,3}(en attente|en suspens|remaining|left to do|follow-?ups?)|(remaining|follow-?ups?|left to do|reste à faire|todo|en attente)\W{0,6}(none|nothing|n/?a|aucune?|rien)\b")
+NOTHING = re.compile(r"(?i)\bne reste (aucune?|rien|plus (rien|aucune?))(?:[^,;.]{0,80}?(?:en attente|en suspens))?|\b(aucune?|rien|nothing|no|none)\s+(\w+\s+){0,3}(en attente|en suspens|remaining|left to do|follow-?ups?)|(remaining|follow-?ups?|left to do|reste à faire|todo|en attente)\W{0,6}(none|nothing|n/?a|aucune?|rien)\b")
 
 def clean(text, size=200):
     for pattern, replacement in SECRETS: text = pattern.sub(replacement, text)
@@ -54,7 +61,7 @@ def person(row):
     if not isinstance(content, str): return None
     content = re.sub(r"<(system-reminder|ide_\w+)>.*?</\1>", "", content, flags=re.S).strip()
     if content.startswith(("<command-name>", "<command-message>")): return "(command)"
-    return None if not content or (re.match(r"<[a-z]+([-_][a-z]+)+[ >]", content) or content.startswith(("[SYSTEM NOTIFICATION", "This session is being continued", "Another Claude session", "Base directory for this skill", "Caveat:"))) else content
+    return None if not content or (re.match(r"<(local-command|command|bash|task|system|ide|user-prompt|ci-monitor|side-sessions|agent|teammate|cross-session|persisted)[-_][a-z_-]+[ >]", content) or content.startswith(("[SYSTEM NOTIFICATION", "This session is being continued", "Another Claude session", "Base directory for this skill", "Caveat:"))) else content
 
 def update_plan(plan, name, data):
     items = data.get("items") if name.endswith("update_plan") else data.get("todos") if name == "TodoWrite" else None
@@ -95,7 +102,7 @@ def read_file(path):
     def close():
         parts = list(sentences(text))
         for n, part in enumerate(parts):
-            if not LEFT.search(part) or NOTHING.search(part) or part.endswith("?") or re.match(r"(?i)[#*\s]*(pourquoi|why)\b", part): continue
+            if not LEFT.search(NOTHING.sub(" ", part)) or part.endswith("?") or re.match(r"(?i)[#*\s]*(pourquoi|why)\b", part): continue
             title = part.rstrip("*_ ").endswith(":") or part.startswith("#")          # a heading says nothing without its list
             s["left"].append([s["last"][:10], clean(" ".join(parts[n:n + 3]) if title else part, 260)])
     try: handle = open(path, encoding="utf-8", errors="replace")
@@ -142,20 +149,22 @@ def no_filters(top):
     pairs = [(f"{n}.{key}", value) for n in sorted(names) for key, value in (("clean", ""), ("smudge", ""), ("process", ""), ("required", "false"))]
     env = dict(os.environ, GIT_CONFIG_COUNT=str(len(pairs)))
     for i, (key, value) in enumerate(pairs): env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = key, value
-    return env
+    return env, bool(names)
 
 def repo_state(top):
-    changed, ahead, stash = git(top, "status", "--porcelain", "--ignore-submodules=all", env=no_filters(top)), git(top, "rev-list", "--count", "@{u}..HEAD"), git(top, "stash", "list")
+    env, filtered = no_filters(top)
+    changed, ahead, stash = git(top, "status", "--porcelain", "--ignore-submodules=all", env=env), git(top, "rev-list", "--count", "@{u}..HEAD"), git(top, "stash", "list")
     remote, when = git(top, "remote"), git(top, "log", "-1", "--format=%cs")
     if changed is None: return dict(path=top, error=True)
     unsent = git(top, "rev-list", "--count", "HEAD", "--not", "--remotes") if ahead is None and remote else ahead
-    return dict(path=top, uncommitted=len(changed.splitlines()), files=[clean(l.strip().split(" ", 1)[-1], 60) for l in changed.splitlines()[:3]], unsent=int(unsent or 0),
+    return dict(path=top, filtered=filtered, uncommitted=len(changed.splitlines()), files=[clean(l.strip().split(" ", 1)[-1], 60) for l in changed.splitlines()[:3]], unsent=int(unsent or 0),
                 tracked=ahead is not None, stashes=len((stash or "").splitlines()), remote=bool(remote), last_commit=when)
 
 def git_line(p, sessions):
     if p.get("error"): return f"  {p['path']}  could not be read"
     count = lambda n, word: f"{n} {word}{'' if n == 1 else 's'}"
     parts = [count(p["uncommitted"], "changed file") + f" ({', '.join(p['files'])}{', ...' if p['uncommitted'] > 3 else ''})"] if p["uncommitted"] else []
+    if parts and p.get("filtered"): parts[0] += " - perhaps fewer: this repo converts files with its own Git filter, not run here"
     if p["unsent"]: parts.append(count(p["unsent"], "commit") + (" not pushed" if p["tracked"] else " that exist only here (branch never pushed)"))
     if p["stashes"]: parts.append(count(p["stashes"], "stash") if p["stashes"] == 1 else f"{p['stashes']} stashes")
     same = lambda f: (f.replace("\\", "/").rstrip("/") + "/").lower().startswith(p["path"].rstrip("/").lower() + "/")

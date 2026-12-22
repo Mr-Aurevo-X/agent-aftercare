@@ -12,17 +12,24 @@ SHELLS = ("Bash", "PowerShell")
 WRITERS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 
 # ---------- text safety ----------
-KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass)"
+KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private|encryption|signing|master|auth|account)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass(?![\w-]))"
 VALUE = r"(?!\*\*\*)(?:\\?\"[^\"\r\n]*\"?|\\?'[^'\r\n]*'?|[^\s\"'&;]+)"
 SECRETS = [      # each starts at a fixed word and has bounded repeats, so long lines stay quick
     (re.compile(r"-----BEGIN[^-\r\n]{0,60}PRIVATE KEY[^-\r\n]{0,20}-----.*?(-----END[^-\r\n]{0,60}-----|$(?![\s\S]))", re.S), "***"),
-    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/@]{1,300}@"), r"\1***@"),
-    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_)[\w\-.]{12,}"), "***"),
-    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}[\w\-.=+/~]{6,}"), r"\1 ***"),
+    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/]{1,300}@"), r"\1***@"),
+    (re.compile(r"(hooks\.slack\.com/services/|discord(?:app)?\.com/api/webhooks/)[\w/-]{10,300}"), r"\1***"),
+    (re.compile(r"(?i)(\bauthorization\\?[\"']?\s{0,5}[:=]\s{0,5}[\"']?(?:(?:bearer|basic|token|digest)\s{1,5})?)" + VALUE), r"\1***"),
+    (re.compile(r"(\s-u\s{0,5}[\"']?[^\s:\"']{1,100}:)" + VALUE), r"\1***"),                       # curl -u name:password
+    (re.compile(r"(?i)(\b(?:mysql\w{0,10}|mariadb)\b[^\n|;&]{0,200}?\s-p)" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(\b(?:sshpass|docker\s{1,5}login\b[^\n|;&]{0,200}?)\s{1,5}-p\s{0,5})" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(ConvertTo-SecureString(?:\s{1,5}-\w{1,20}){0,3}\s{1,5})" + VALUE), r"\1***"),
+    (re.compile(r"([\w.-]{1,64}:)[^\s\"']{1,200}(?=[\"']?\s{0,5}\|\s{0,5}(?:sudo\s{1,5})?chpasswd)"), r"\1***"),
+    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_|ya29\.|SG\.|shp[a-z]{2}_|dop_v1_)[\w\-.]{12,}"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}(?=\S{0,200}[\d=+]|\S{16})[\w\-.=+/~]{6,}"), r"\1 ***"),
     (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,200}\\?[\"']?\s{0,20}(?:=>|:=|[=:])\s{0,20})" + VALUE), r"\1***"),
     (re.compile(r"(?i)(" + KEYWORD + r"\s{1,5}(?:is|est)\s{1,5}:?\s{0,5})(?=\S{0,200}\d)" + VALUE), r"\1***"),
-    (re.compile(r"(?i)((?<![\w-])--?[\w-]{0,60}?" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),
-    (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),            # commands: a value can just follow the name
+    (re.compile(r"(?i)((?<![\w-])--?[\w-]{0,60}?" + KEYWORD + r"[\w-]{0,60}\s{1,5})(?![=:])" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,60}\s{1,5})(?![=:])" + VALUE), r"\1***"),     # commands: a value can just follow the name
     # Long random-looking strings: mixed case and digits, no path separator.
     (re.compile(r"(?<![\w/\\.-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]{32,}"), "***"),
 ]
@@ -262,11 +269,12 @@ def classify_words(words, raw, projects):
             force = drop or any(w in ("-f", "--force", "--mirror") or w.startswith("--force-with") for w in rest) or any(w.startswith("+") for w in rest)
             return [action("online", " ".join(["git push"] + args[i + 1:]), risky=force)]
         plain = args[i + 1:]
-        if sub == "branch" and ("-D" in plain or {"--delete", "--force"} <= set(rest)): return [action("risky", "git branch " + " ".join(plain))]
+        letters = "".join(w[1:] for w in plain if re.match(r"^-[a-zA-Z]+$", w))                # -fd is -f -d
+        if sub == "branch" and ("D" in letters or (("d" in letters or "--delete" in rest) and ("f" in letters or "--force" in rest))): return [action("risky", "git branch " + " ".join(plain))]
         if sub == "stash" and rest[:1] and rest[0] in ("drop", "clear"): return [action("risky", "git stash " + " ".join(plain))]
-        if (sub == "checkout" and ({"--", "-f", "--force", "."} & set(rest))) or (sub == "restore" and not {"--staged", "-s"} & set(plain) and rest): return [action("risky", f"git {sub} " + " ".join(plain))]
+        if (sub == "checkout" and ({"--", "-f", "--force", "."} & set(rest))) or (sub == "restore" and rest and (not ("S" in letters or "--staged" in rest) or "W" in letters or "--worktree" in rest)): return [action("risky", f"git {sub} " + " ".join(plain))]
         if sub == "reset" and "--hard" in rest: return [action("risky", "git reset --hard " + " ".join(w for w in args[i + 1:] if w != "--hard"))]
-        if sub == "clean" and any(re.match(r"^-\w*f", w) or w == "--force" for w in rest) and "-n" not in rest: return [action("risky", "git clean " + " ".join(rest))]
+        if sub == "clean" and any(re.match(r"^-\w*f", w) or w == "--force" for w in rest) and "n" not in letters: return [action("risky", "git clean " + " ".join(rest))]
         return []
     if name == "schtasks" and set(low) & {"/create", "/delete", "/change"}:
         return [action("settings", f"scheduled task {next(w for w in low if w in ('/create', '/delete', '/change'))[1:]}: {option(args, '/tn') or '?'}")]
