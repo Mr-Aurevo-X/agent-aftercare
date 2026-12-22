@@ -37,7 +37,7 @@ class Pack(unittest.TestCase):
                 for t in () if f.name == "agent_did_what.py" else ("Le token est valide.", "compass=north", "the password field is empty"): self.assertEqual(call(t), t)
                 for t in ("12 tests passed: 12, failed: 0", "Je passe: ok", "basic concepts", "Basic authentication", "passthrough: true", "mysql -u root db", "docker run -p 80:80 x", "git push -u origin main"): self.assertEqual(call(t), t)
                 if f.name == "agent_did_what.py": self.assertEqual(call("token = None"), "token = ***")
-                start = time.time(); call("mysql " * 30_000); call("a:" * 30_000); call("aB3-" * 50_000); call("secret" * 30_000); call("://" * 30_000); self.assertLess(time.time() - start, 2)
+                start = time.process_time(); call("mysql " * 30_000); call("a:" * 30_000); call("aB3-" * 50_000); call("secret" * 30_000); call("://" * 30_000); self.assertLess(time.process_time() - start, 2)
     def test_manifests(self):
         plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8")); market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
         self.assertEqual(market["plugins"][0]["name"], plugin["name"])

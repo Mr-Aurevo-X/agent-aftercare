@@ -17,7 +17,7 @@ SECRETS = [      # each starts at a fixed word and has bounded repeats, so long 
     (re.compile(r"(?i)(\b(?:mysql\w{0,10}|mariadb)\b[^\n|;&]{0,200}?\s-p)" + VALUE), r"\1***"),
     (re.compile(r"(?i)(\b(?:sshpass|docker\s{1,5}login\b[^\n|;&]{0,200}?)\s{1,5}-p\s{0,5})" + VALUE), r"\1***"),
     (re.compile(r"(?i)(ConvertTo-SecureString(?:\s{1,5}-\w{1,20}){0,3}\s{1,5})" + VALUE), r"\1***"),
-    (re.compile(r"([\w.-]{1,64}:)[^\s\"']{1,200}(?=[\"']?\s{0,5}\|\s{0,5}(?:sudo\s{1,5})?chpasswd)"), r"\1***"),
+    (re.compile(r"(?<![\w.-])([\w.-]{1,64}:)[^\s\"']{1,200}(?=[\"']?\s{0,5}\|\s{0,5}(?:sudo\s{1,5})?chpasswd)"), r"\1***"),
     (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_|ya29\.|SG\.|shp[a-z]{2}_|dop_v1_)[\w\-.]{12,}"), "***"),
     (re.compile(r"(?i)\b(bearer|basic)\s{1,5}(?=\S{0,200}[\d=+]|\S{16})[\w\-.=+/~]{6,}"), r"\1 ***"),
     (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,200}\\?[\"']?\s{0,20}(?:=>|:=|[=:])\s{0,20})" + VALUE), r"\1***"),
@@ -123,7 +123,9 @@ def is_temp(path):
     return p.startswith((norm(tempfile.gettempdir()) + "/", "/tmp/", "/private/tmp/", "/var/folders/")) or "/appdata/local/temp/" in p or "/scratchpad/" in p
 
 def local(when):
-    try: return datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
+    try:
+        date = datetime.fromisoformat(when.replace("Z", "+00:00"))
+        return date.astimezone().strftime("%Y-%m-%d %H:%M") if date.year > 2000 else "date unknown"
     except (ValueError, OSError, OverflowError): return "date unknown"
 
 def refuse(target):
