@@ -14,7 +14,7 @@ class Pack(unittest.TestCase):
                 self.assertLess(len(re.search(r"^description: (.+)$", head, re.M)[1]), 1024)
                 self.assertTrue(any(f.name in text for f in (p / "scripts").iterdir()))
     def test_readmes_list_every_command(self):
-        for name in ("README.md", "README.fr.md"):
+        for name in ("README.md",):
             for p in SKILLS: self.assertIn(f"/aftercare:{p.name}`", (ROOT / name).read_text(encoding="utf-8"))
     def test_no_network_and_no_writing(self):
         for f in (ROOT / "skills").rglob("*.py"):

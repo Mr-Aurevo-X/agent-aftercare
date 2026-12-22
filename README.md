@@ -2,8 +2,6 @@
 
 **Your AI agent finished. Now what did it do, what did it forget, and can you undo it?**
 
-[Français](README.fr.md)
-
 Six skills for Claude Code, one install. They read the history already on your computer and answer
 the questions that come *after* the work.
 
