@@ -25,6 +25,12 @@ class Answers(unittest.TestCase):
         for a in ["ok, commite et ne pose plus la question", "arrête de me demander", "ne me redemande pas", "stop asking me", "yes, and don't ask again", "fais-le sans demander"]: self.assertTrue(s.STOP.search(a), a)
         for a in ["je te demande de publier", "pose la question à Dana", "ask again later", "j'ai pas demandé ça"]: self.assertFalse(s.STOP.search(a), a)
         r = run([ask("Je fais le commit ?"), say("ok et ne pose plus la question")]); self.assertEqual(r["asked_to_stop"][0]["topic"], "commit")
+    def test_yes_with_a_refusal_inside(self): self.check("yes_but", "Je commite et je pousse ?", "oui, ne pousse pas", "yes, don't push", "ok, ne le fais pas ce soir"); self.check("yes", "Je publie ?", "no worries, go ahead", "ok pas de souci")
+    def test_risky_words(self):
+        for q, t in (("Shall I drop the table?", "delete"), ("Can I use rm -rf build?", "delete"), ("Should I use sudo?", "security"), ("Proceed with the post-processing?", "continue")): self.assertEqual(s.topic_of(q), t, q)
+    def test_odd_rows(self):
+        odd = [{"type": "assistant", "timestamp": "2026-01-05T10:00:00Z", "message": {"content": c}} for c in ([{"type": "text", "text": None}], [{"type": "text", "text": ["a?"]}], 5)] + [{"type": "user", "timestamp": t, "message": {"content": "x"}} for t in (5, "0001-01-01T00:00:00Z", "2026-99-99T00:00:00Z")]
+        self.assertEqual(run([ask("Je fais le commit ?"), say("oui"), *odd])["questions"], 1)
     def test_no(self): self.check("no", "Je publie ?", "non", "Non, laisse-le", "pas maintenant", "no", "don't", "stop", "ne publie pas", "surtout pas", "nope", "attends")
     def test_unclear_is_never_yes(self): self.check("other", "Je publie ?", "pourquoi ?", "c'est quoi un commit", "y a une erreur", "okapi", "goûte ça", "publier ça change quoi ?", "oui ?", "", "ok et le suivi... tu en penses quoi ? dis moi", "non A c'est bien", "non c'est parfait comme ça")
 

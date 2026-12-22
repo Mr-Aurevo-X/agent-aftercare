@@ -47,6 +47,17 @@ class Case(unittest.TestCase):
             with self.subTest(name):
                 r = self.cli("--save", i, "--to", str(self.work) + os.sep + name); self.assertNotEqual(r.returncode, 0); self.assertNotIn("Traceback", r.stderr); self.assertNotIn("Saved", r.stdout)
         self.assertEqual(sorted(os.listdir(self.work)), ["a.txt", "dir"])
+    def test_show_says_when_only_a_secret_changed(self):
+        (self.work / "a.txt").write_text("password=NEWpass1"); self.edit("a.txt", "password=OLDpass1"); r = self.cli("--show", self.one()["versions"][0]["id"])
+        self.assertIn("DIFFERENT", r.stdout); self.assertNotIn("pass1", r.stdout)
+    def test_show_same(self): (self.work / "a.txt").write_bytes(b"a\r\nb"); self.edit("a.txt", "a\nb"); self.assertIn("Same as the file now. Only the line", self.cli("--show", self.one()["versions"][0]["id"]).stdout)
+    def test_name_in_any_case(self): self.edit("ReadMe.md", "x"); self.assertIn("1 file(s)", self.cli("README").stdout)
+    def test_relative_without_folder(self):
+        self.copy("src/a.py", b"z", "2026-01-07T10:00:00Z"); del self.rows[0]["snapshot"]["trackedFileBackups"]["src/a.py"]["realParentDir"]; f = self.one(); self.assertEqual((f["known"], f["missing"]), (False, False))
+        self.rows.append({"type": "user", "cwd": str(self.work)}); self.rows.reverse(); self.assertEqual(Path(self.one()["path"]), self.work / "src/a.py")
+    def test_odd_rows(self):
+        self.rows += [{"type": "file-history-snapshot", "snapshot": {"trackedFileBackups": {"a": {"backupFileName": 5}}}}, {"type": "file-history-delta", "trackingPath": 5, "backup": {"backupFileName": "x"}}]
+        self.edit("a.txt", "x", ts="0001-01-01T00:00:00Z"); r = self.cli("a.txt"); self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("date unknown", r.stdout)
     def test_show_masks_secrets(self):
         self.edit("a.txt", "token=hunter2\nold"); r = self.cli("--show", self.one()["versions"][0]["id"]); self.assertIn("-old", r.stdout); self.assertNotIn("hunter2", r.stdout)
     def test_unknown_id_missing_backup_and_bad_line(self):

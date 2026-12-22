@@ -56,7 +56,7 @@ GIT WORK NOT SAVED OR NOT SENT, RIGHT NOW (1)
 
 - Seulement l'historique de Claude Code, qui efface l'ancien : au bout de 30 jours par défaut.
 - `loose-ends` et `rules` comprennent le français et l'anglais.
-- `bring-back` ne retrouve pas ce qu'une commande, un script ou toi avez modifié.
+- `bring-back` ne retrouve pas ce qu'une commande ou un script a modifié, ni ce que tu as changé toi-même.
 - `safe-to-publish` connaît les clés courantes et les traces personnelles. Il n'ouvre ni les images
   ni les documents. Pour les clés seules, [gitleaks](https://github.com/gitleaks/gitleaks) va plus loin.
 

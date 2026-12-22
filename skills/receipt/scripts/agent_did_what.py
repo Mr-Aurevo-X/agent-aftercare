@@ -12,12 +12,17 @@ SHELLS = ("Bash", "PowerShell")
 WRITERS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
 
 # ---------- text safety ----------
-SECRETS = [
-    (re.compile(r"-----BEGIN[^-]*PRIVATE KEY-----.*?(-----END[^-]*-----|$)", re.S), "***"),
-    (re.compile(r"(://[^\s/:@]*:)[^\s/@]+@"), r"\1***@"),
-    (re.compile(r"\b(sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ)[\w\-.]{12,}"), "***"),
-    (re.compile(r"(?i)\b(bearer|basic)\s+[\w\-.=+/]{6,}"), r"\1 ***"),
-    (re.compile(r"(?i)((?<![\w-])[\w-]{0,60}?(?:password|passwd|pwd|secret|token|api[_-]?key|access[_-]?key|credential)[\w-]{0,60}[\"']?\s*(?:[=:]\s*|\s+)[\"']?)(?!\*\*\*)[^\s\"'&;]+"), r"\1***"),
+KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass)"
+VALUE = r"(?!\*\*\*)(?:\\?\"[^\"\r\n]*\"?|\\?'[^'\r\n]*'?|[^\s\"'&;]+)"
+SECRETS = [      # each starts at a fixed word and has bounded repeats, so long lines stay quick
+    (re.compile(r"-----BEGIN[^-\r\n]{0,60}PRIVATE KEY[^-\r\n]{0,20}-----.*?(-----END[^-\r\n]{0,60}-----|$(?![\s\S]))", re.S), "***"),
+    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/@]{1,300}@"), r"\1***@"),
+    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_)[\w\-.]{12,}"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}[\w\-.=+/~]{6,}"), r"\1 ***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,200}\\?[\"']?\s{0,20}(?:=>|:=|[=:])\s{0,20})" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"\s{1,5}(?:is|est)\s{1,5}:?\s{0,5})(?=\S{0,200}\d)" + VALUE), r"\1***"),
+    (re.compile(r"(?i)((?<![\w-])--?[\w-]{0,60}?" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),            # commands: a value can just follow the name
     # Long random-looking strings: mixed case and digits, no path separator.
     (re.compile(r"(?<![\w/\\.-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]{32,}"), "***"),
 ]
@@ -253,8 +258,13 @@ def classify_words(words, raw, projects):
             changing = len(words_left) > 1 or any(w.startswith("--unset") or w == "unset" for w in rest)
             return [action("settings", f"git config: {words_left[0]}")] if words_left and changing and words_left[0] not in ("get", "list") else []
         if sub == "push" and "-n" not in rest:
-            force = any(w in ("-f", "--force", "--mirror") or w.startswith("--force-with") for w in rest) or any(w.startswith("+") for w in rest)
+            drop = bool({"--delete", "-d", "--prune"} & set(rest)) or any(re.match(r"^:.", w) for w in rest)
+            force = drop or any(w in ("-f", "--force", "--mirror") or w.startswith("--force-with") for w in rest) or any(w.startswith("+") for w in rest)
             return [action("online", " ".join(["git push"] + args[i + 1:]), risky=force)]
+        plain = args[i + 1:]
+        if sub == "branch" and ("-D" in plain or {"--delete", "--force"} <= set(rest)): return [action("risky", "git branch " + " ".join(plain))]
+        if sub == "stash" and rest[:1] and rest[0] in ("drop", "clear"): return [action("risky", "git stash " + " ".join(plain))]
+        if (sub == "checkout" and ({"--", "-f", "--force", "."} & set(rest))) or (sub == "restore" and not {"--staged", "-s"} & set(plain) and rest): return [action("risky", f"git {sub} " + " ".join(plain))]
         if sub == "reset" and "--hard" in rest: return [action("risky", "git reset --hard " + " ".join(w for w in args[i + 1:] if w != "--hard"))]
         if sub == "clean" and any(re.match(r"^-\w*f", w) or w == "--force" for w in rest) and "-n" not in rest: return [action("risky", "git clean " + " ".join(rest))]
         return []
@@ -275,8 +285,22 @@ def classify_words(words, raw, projects):
     if name == "twine" and first == "upload": return [action("online", "twine upload (PyPI)")]
     if name == "docker" and first == "push": return [action("online", " ".join(["docker"] + args))]
 
-    if name in ("rm", "remove-item", "ri", "del", "erase", "rmdir", "rd"):
-        targets = [w for w in positional([w for w in args if not re.match(r"^/[a-zA-Z]$", w) or name in ("rm", "remove-item", "ri")])]
+    if name == "find" and ("-delete" in low or any(low[i] in ("-exec", "-execdir", "-ok") and low[i + 1] == "rm" for i in range(len(low) - 1))):
+        roots = []
+        for w in args:
+            if w.startswith("-") or w in ("(", "!"): break
+            roots.append(w)
+        return [action("deleted", f"{t} (files matched by find)", risky=norm(t) in ("/", HOME)) for t in roots if outside(norm(t), projects) or norm(t) in ("/", HOME)]
+    if name in ("mv", "move", "move-item", "mi", "cp", "copy", "copy-item", "cpi"):
+        places = [w for w in args if not w.startswith("-") and not re.match(r"^/[a-zA-Z]$", w)]
+        if len(places) < 2: return []
+        *sources, target = places; p = norm(target)
+        moved = name.startswith("m") and any(outside(norm(x), projects) for x in sources)
+        if not moved and not outside(p, projects): return []
+        return [action("files", f"{'moved' if name.startswith('m') else 'copied'}: {', '.join(sources[:3])} -> {target}", risky=bool(IMPORTANT.search(p) or IMPORTANT.search(p + "/")))]
+    if name in ("rm", "remove-item", "ri", "del", "erase", "rmdir", "rd", "shred", "unlink"):
+        unix = name in ("rm", "remove-item", "ri", "shred", "unlink")
+        targets = [w for w in args if not w.startswith("-") and (unix or not re.match(r"^/[a-zA-Z]$", w))]
         out = []
         if name != "rm": targets = [t for w in targets for t in w.split(",") if t]     # PowerShell lists
         for t in targets:
@@ -290,6 +314,9 @@ def classify_command(text, shell, projects, depth=0):
     found, previous, variables = [], "", {}
     def expand(word): return re.sub(r"\$(?:\{(\w+)\}|(\w+))", lambda m: variables.get(m[1] or m[2], m[0]), word)
     powershell = shell == "PowerShell"
+    bare = re.sub(r"'[^']*'|\"[^\"]*\"", "''", drop_heredocs(text))
+    m = re.search(r"(?:^|[\s;|&])(?:bash|sh|zsh|source|\.)\s+<\(\s*(?:curl|wget)\b[^)]*?(https?://[^\s)]+)?[^)]*\)", bare)
+    if m: found.append(action("risky", f"ran a script straight from the internet: {m[1] or '?'}"))
     for words, redirects, piped in split_commands(text, powershell):
         for w in words:                         # NAME=value before a command, or on its own line
             m = re.match(r"^(\w+)=(.*)$", w, re.S)
@@ -335,6 +362,20 @@ def outcome(block, row):
     if isinstance(text, list): text = " ".join(str(x.get("text", "")) for x in text if isinstance(x, dict))
     return "not run" if NOT_RUN.match(str(text or "").lstrip()) else "failed"
 
+def sound(row):
+    """Blank out anything of an unexpected shape, so that one odd line cannot stop the report."""
+    if not isinstance(row, dict): return None
+    for key in ("timestamp", "cwd", "sessionId", "uuid", "type", "customTitle", "aiTitle"):
+        if not isinstance(row.get(key, ""), str): row[key] = ""
+    try: known = datetime.fromisoformat(row.get("timestamp", "").replace("Z", "+00:00")).year > 2000
+    except ValueError: known = False
+    if not known: row["timestamp"] = ""
+    message = row["message"] = row["message"] if isinstance(row.get("message"), dict) else {}
+    content = message.get("content")
+    if isinstance(content, list): message["content"] = [b for b in content if isinstance(b, dict) and all(isinstance(b.get(k, ""), str) for k in ("type", "text", "name", "id", "tool_use_id"))]
+    elif not isinstance(content, str): message["content"] = ""
+    return row
+
 def read_file(job):
     path, since = job
     uses, results, cwds, bad, first = [], {}, [], 0, None
@@ -344,11 +385,9 @@ def read_file(job):
         for line in handle:
             # Cheap text test first: most of the history is conversation, not tool calls.
             if '"tool_use"' not in line and '"tool_result"' not in line: continue
-            try:
-                row = json.loads(line)
-            except ValueError: bad += 1; continue
-            message = row.get("message") if isinstance(row, dict) else None
-            blocks = message.get("content") if isinstance(message, dict) else None
+            try: row = sound(json.loads(line))
+            except (ValueError, RecursionError): bad += 1; continue
+            blocks = row["message"]["content"] if row else None
             if not isinstance(blocks, list): continue
             cwd = row.get("cwd")
             if isinstance(cwd, str) and norm(cwd) not in cwds: cwds.append(norm(cwd))
@@ -427,10 +466,10 @@ def folder_summary(rows):
 def main():
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--days", type=int, default=7, help="how far back to look (default 7)")
+    cli.add_argument("--days", type=lambda n: max(0, min(int(n), 3650)), default=7, help="how far back to look (default 7)")
     cli.add_argument("--since", help="start date, YYYY-MM-DD")
     cli.add_argument("--kind", choices=list(KINDS), help="show one section in full")
-    cli.add_argument("--limit", type=int, default=15, help="lines per section (default 15)")
+    cli.add_argument("--limit", type=lambda n: max(0, min(int(n), 3650)), default=15, help="lines per section (default 15)")
     cli.add_argument("--json", action="store_true")
     cli.add_argument("--history", type=Path, default=base / "projects", help="history folder")
     o = cli.parse_args()

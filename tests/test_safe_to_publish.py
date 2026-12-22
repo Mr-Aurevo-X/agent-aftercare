@@ -30,7 +30,7 @@ class Publish(unittest.TestCase):
             with self.subTest(text): self.assertEqual(self.kinds(text, "a.yml"), [])
     def test_harmless(self):
         for text in ("a@example.com", NOREPLY, "git@github.com:a/b.git", "logo@2x.png", r"C:\Users\Public\x", r"C:\Users\YourName\x", "/home/runner/work", 'password = "${PASSWORD}"', 'token = os.environ["TOKEN"]', 'password = "process.env.DB_PASSWORD"',
-                     'api_key = "your-api-key"', 'label(password="Enter your password")', "password = get_password()", "https://site.io/home/page", "GET /users/list", "Dupontel", "Co-authored-by: Cursor <cursoragent@cursor.com>", "https://user:password@host.io"):
+                     'api_key = "your-api-key"', 'label(password="Enter your password")', "password = get_password()", "https://site.io/home/page", "GET /users/list", 'fetch("/home/dashboard")', "postgres://postgres:postgres@localhost:5432/db", "amqp://guest:guest@mq", "Dupontel", "Co-authored-by: Cursor <cursoragent@cursor.com>", "https://user:password@host.io"):
             with self.subTest(text): self.assertEqual(self.kinds(text), [])
     def test_deleted_file_stays_in_history(self):
         self.write("conf.txt", KEY); self.commit(); (self.r / "conf.txt").unlink(); self.commit("remove"); f = self.scan()["access key"]
@@ -56,16 +56,22 @@ class Publish(unittest.TestCase):
         self.write(".gitignore", "secret/\n"); self.write("secret/a", KEY); self.assertEqual(self.scan(), {}); self.write("b", KEY); self.assertEqual(self.scan()["access key"]["now"], ["b:1 (not committed yet)"])
     def test_risky_names(self):
         for n in (".env", "a/.env.local", "id_rsa", "x.pem"): self.assertTrue(p.RISKY_FILE.search(n), n)
-        for n in (".env.example", "env.py", "id_rsa.pub", "schema.md"): self.assertFalse(p.RISKY_FILE.search(n), n)
+        for n in (".env.example", ".env.local.example", "a/.env.production.sample", "env.py", "id_rsa.pub", "schema.md"): self.assertFalse(p.RISKY_FILE.search(n), n)
     def test_nothing_secret_is_printed(self):
         self.write(f"d/{KEY}.txt", KEY + ' password = "S3cretValue99"'); self.write(f"{KEY}.pem", "x"); self.write("jean@corp.fr.csv", b"\0\1" * 9); self.commit("x " + KEY); (self.r / f"{KEY}.pem").unlink(); self.commit()
         for a in ((), ("--json",)):
             out = self.cli(self.r, *a); self.assertEqual(out.returncode, 1, out.stderr); self.assertIn("access key", out.stdout)
             for s in (KEY, "S3cretValue99", "jean@corp.fr"): self.assertNotIn(s, out.stdout + out.stderr)
+    def test_your_words_are_hidden_in_names(self):
+        self.write("Acme-notes.md", "x"); self.commit(); self.git("branch", "acme-client"); self.assertNotIn("acme", self.cli(self.r, "--word", "acme", "--json").stdout.lower())
+    def test_control_bytes_in_messages(self):
+        self.write("m", b"a\x01b\x02 " + KEY.encode()); self.git("commit", "-q", "--allow-empty", "-F", "m"); self.git("tag", "-a", "v1", "-F", "m"); (self.r / "m").unlink(); places = " ".join(self.scan()["access key"]["history"]); self.assertIn("message", places); self.assertIn("tag or branch", places)
+    def test_bare_and_empty(self):
+        self.assertEqual(self.cli(self.r).returncode, 0 if not self.full()["found"] else 1); self.write("a", KEY); self.commit(); subprocess.run(["git", "clone", "-q", "--bare", str(self.r), str(self.d / "b.git")], check=True, capture_output=True); self.assertTrue(p.scan(self.d / "b.git", p.Search())["found"])
     def test_long_lines(self):
         self.write("a.js", "x" * 9000 + " " + KEY); self.assertIn("access key", self.scan())
     def test_speed(self):
-        self.write("a.txt", "\n".join(["aB3" * 1400] * 480) + "a." * 200_000 + "secret" * 50_000); t = time.time(); self.scan(); self.assertLess(time.time() - t, 15)
+        self.write("a.txt", "\n".join(["aB3" * 1400] * 480) + "a." * 200_000 + "secret" * 50_000 + "\n" + "\n".join(f"user{n}@mail.net" for n in range(20_000))); t = time.time(); self.scan(); self.assertLess(time.time() - t, 15)
     def test_partial_clone_downloads_nothing(self):
         self.write("a", KEY); self.commit(); (self.r / "a").unlink(); self.commit(); self.git("config", "uploadpack.allowFilter", "true")
         subprocess.run(["git", "clone", "-q", "--filter=blob:none", self.r.as_uri(), str(self.d / "c")], check=True, capture_output=True); r = p.scan(self.d / "c", p.Search()); self.assertEqual((r["found"], r["missing"]), ([], 1)); self.assertEqual(p.scan(self.d / "c", p.Search())["missing"], 1)

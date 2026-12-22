@@ -31,7 +31,10 @@ class Pack(unittest.TestCase):
             call = lambda t: hide(t, 200) if f.name == "stop_asking_me.py" else hide(t)
             with self.subTest(f.name):
                 self.assertNotIn("Zq8Xw7", call("run MY_API_KEY=Zq8Xw7 --db_password_old: Zq8Xw7"))
-                start = time.time(); call("aB3-" * 50_000); self.assertLess(time.time() - start, 2)
+                for t in ("a" * 61 + "_TOKEN=Zq8Xw7", 'password = "correct Zq8Xw7 battery"', "mot de passe : Zq8Xw7", "mon mot de passe est Zq8Xw7", "DB_PASS=Zq8Xw7", "Authorization: Bearer Zq8Xw7Zq8Xw7", "-----BEGIN PRIVATE " + "KEY-----\nZq8Xw7", '{\\"password\\": \\"Zq8Xw7\\"}', "--token Zq8Xw7"):
+                    self.assertNotIn("Zq8Xw7", call(t), t)
+                for t in () if f.name == "agent_did_what.py" else ("Le token est valide.", "compass=north", "the password field is empty"): self.assertEqual(call(t), t)
+                start = time.time(); call("aB3-" * 50_000); call("secret" * 30_000); call("://" * 30_000); self.assertLess(time.time() - start, 2)
     def test_manifests(self):
         plugin = json.loads((ROOT / ".claude-plugin/plugin.json").read_text(encoding="utf-8")); market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
         self.assertEqual(market["plugins"][0]["name"], plugin["name"])

@@ -13,9 +13,9 @@ def words(pattern): return re.compile(rf"\b(?:{pattern})\b", re.I)
 # First match wins. Guarded topics come first: they are hard to undo or reach other people.
 TOPICS = {
     "pay": dict(guarded=True, find=words(r"pay(er|e|ez|ing|ment)?|paie\w*|ach[eè]t\w*|purchas\w*|buy|checkout|passe[rz]? (la|une|cette) commande")),
-    "delete": dict(guarded=True, find=words(r"supprim\w*|effac\w*|[ée]cras\w*|nettoy\w*|nettoi\w*|purge\w*|delet\w*|remov\w*|wip(e|ing)|overwrit\w*|clean up|reset")),
-    "security": dict(guarded=True, find=words(r"mots? de passe|passwords?|antivirus|pare-feu|firewall|permissions?|d[ée]sactiv\w*|disabl\w*")),
-    "send": dict(guarded=True, find=words(r"envoi\w*|envoy\w*|send\w*|e-?mails?|reply to|post(e|er|ing)?")),
+    "delete": dict(guarded=True, find=words(r"supprim\w*|effac\w*|[ée]cras\w*|nettoy\w*|nettoi\w*|purge\w*|delet\w*|remov\w*|wip(e|ing)|overwrit\w*|clean up|reset|drop\w*|rm|rmdir|truncat\w*|git clean|force\w*|forc\w*")),
+    "security": dict(guarded=True, find=words(r"mots? de passe|passwords?|antivirus|pare-feu|firewall|permissions?|d[ée]sactiv\w*|disabl\w*|sudo")),
+    "send": dict(guarded=True, find=words(r"envoi\w*|envoy\w*|send\w*|e-?mails?|reply to|post(e|er|ing)?(?!-)")),
     "publish": dict(guarded=True, find=words(r"publi\w*|pouss\w*|push\w*|releas\w*|en ligne|d[ée]plo\w*|merg\w*|fusionn\w*|PRs?|pull requests?|upload\w*")),
     "install": dict(guarded=True, find=words(r"(d[ée]s|r[ée]|un)?install\w*")),
     "choice": dict(guarded=False, find=words(r"ou|or|(les|la|le)?quel(le)?s?|which|what|how|why|where|who|qu.est-ce que?|que veux|quoi|comment|pourquoi|combien|o[ùu] est|qui")),
@@ -26,12 +26,14 @@ TOPICS = {
     "other": dict(guarded=False, find=re.compile("")),
 }
 
-YES = re.compile(r"(oui|ouais|ouep|yes|yep|yeah|yup|ok|okay|okey|d.accord|vas[- ]?y|go|sure|parfait|allez|c.est bon|bien s[ûu]r|fais[- ]l[ea]|do it|please do|pas de (souci|probl[èe]me)|no problem)\b|[👍👌✅]", re.I)
+YES = re.compile(r"(oui|ouais|ouep|yes|yep|yeah|yup|ok|okay|okey|d.accord|vas[- ]?y|go|sure|parfait|allez|c.est bon|bien s[ûu]r|fais[- ]l[ea]|do it|please do|pas de (souci|probl[èe]me)|no (problem|worries))\b|[👍👌✅]", re.I)
 NO = re.compile(r"(non|no|nope|nan|pas|surtout pas|don.?t|do not|stop|attends|wait|laisse|arr[êe]te|annule|cancel|never|jamais)\b|ne \S+ pas\b", re.I)
 APPROVAL = words(r"c.est (tr[èe]s )?(bien|bon|parfait)|parfait|that.s (fine|good)|looks good")
 # The person already said it in so many words: the best evidence there is.
 STOP = re.compile(r"(ne|n.)\s*(me |m.)?(re)?(pose|demande)\w*\s*(plus|pas)\b|arr[êe]te\w* de (me )?(re)?(demander|poser)|sans (me )?(re)?demander|(stop|quit) asking|(don.?t|do not|never) ask|without asking", re.I)
 CONDITION = words(r"mais|sauf|sans|par contre|d.abord|avant|seulement|but|except|without|only|first|unless|si|if")
+
+NEGATION = words(r"ne \S+ pas|n.\w+ pas|pas|not|don.?t|never|jamais|rien")
 
 def topic_of(question): return next(name for name, t in TOPICS.items() if t["find"].search(question))
 
@@ -39,21 +41,27 @@ def reply_kind(reply, question):
     """yes, yes_but (with a condition), no, or other. When in doubt: other."""
     text = reply.strip().strip("\"'«»* ").lower()
     if not text or "?" in text: return "other"               # a question back is not an answer
-    if YES.match(text): return "yes_but" if CONDITION.search(text) or len(text) > 60 else "yes"
+    if YES.match(text): return "yes_but" if CONDITION.search(text) or NEGATION.search(YES.sub("", text)) or len(text) > 60 else "yes"      # "oui, ne pousse pas"
     # "non, A c'est bien" corrects a detail and agrees: unclear.
     if NO.match(text): return "other" if APPROVAL.search(text) else "no"
     # "Je pars sur X ?" -> "Pars dessus": the reply starts with the question's own verb.
     first = re.match(r"[^\W\d_]{4,}", text)
     if first and len(text) <= 90 and any(w[:4] == first[0][:4] for w in re.findall(r"[^\W\d_]{4,}", question.lower())):
-        return "yes_but" if CONDITION.search(text) else "yes"
+        return "yes_but" if CONDITION.search(text) or NEGATION.search(text) else "yes"
     return "other"
 
 # ---------- text ----------
-SECRETS = [
-    (re.compile(r"(://[^\s/:@]*:)[^\s/@]+@"), r"\1***@"),
-    (re.compile(r"\b(sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ)[\w\-.]{12,}"), "***"),
-    (re.compile(r"(?i)\b(bearer|basic)\s+[\w\-.=+/]{6,}"), r"\1 ***"),
-    (re.compile(r"(?i)((?<![\w-])[\w-]{0,60}?(?:password|passwd|mot de passe|secret|token|api[_-]?key)[\w-]{0,60}[\"']?\s*[=:]\s*[\"']?)[^\s\"'&;]+"), r"\1***"),
+KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass)"
+VALUE = r"(?!\*\*\*)(?:\\?\"[^\"\r\n]*\"?|\\?'[^'\r\n]*'?|[^\s\"'&;]+)"
+SECRETS = [      # each starts at a fixed word and has bounded repeats, so long lines stay quick
+    (re.compile(r"-----BEGIN[^-\r\n]{0,60}PRIVATE KEY[^-\r\n]{0,20}-----.*?(-----END[^-\r\n]{0,60}-----|$(?![\s\S]))", re.S), "***"),
+    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/@]{1,300}@"), r"\1***@"),
+    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_)[\w\-.]{12,}"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}[\w\-.=+/~]{6,}"), r"\1 ***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,200}\\?[\"']?\s{0,20}(?:=>|:=|[=:])\s{0,20})" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"\s{1,5}(?:is|est)\s{1,5}:?\s{0,5})(?=\S{0,200}\d)" + VALUE), r"\1***"),
+    (re.compile(r"(?i)((?<![\w-])--?[\w-]{0,60}?" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),
+    # Long random-looking strings: mixed case and digits, no path separator.
     (re.compile(r"(?<![\w/\\.-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]{32,}"), "***"),
 ]
 
@@ -83,6 +91,20 @@ def person_text(row):
 # ---------- history ----------
 ROW = re.compile(r'"type":\s*"(?:assistant|user)"')
 
+def sound(row):
+    """Blank out anything of an unexpected shape, so that one odd line cannot stop the report."""
+    if not isinstance(row, dict): return None
+    for key in ("timestamp", "cwd", "sessionId", "uuid", "type", "customTitle", "aiTitle"):
+        if not isinstance(row.get(key, ""), str): row[key] = ""
+    try: known = datetime.fromisoformat(row.get("timestamp", "").replace("Z", "+00:00")).year > 2000
+    except ValueError: known = False
+    if not known: row["timestamp"] = ""
+    message = row["message"] = row["message"] if isinstance(row.get("message"), dict) else {}
+    content = message.get("content")
+    if isinstance(content, list): message["content"] = [b for b in content if isinstance(b, dict) and all(isinstance(b.get(k, ""), str) for k in ("type", "text", "name", "id", "tool_use_id"))]
+    elif not isinstance(content, str): message["content"] = ""
+    return row
+
 def read_file(job):
     path, since = job
     found, messages, bad, question = [], [], 0, None
@@ -93,9 +115,9 @@ def read_file(job):
             if not ROW.search(line): continue
             box = '"answers"' in line
             if '"tool_result"' in line and not box: continue
-            try: row = json.loads(line)
-            except ValueError: bad += 1; continue
-            if not isinstance(row, dict) or not isinstance(row.get("message"), dict): continue
+            try: row = sound(json.loads(line))
+            except (ValueError, RecursionError): bad += 1; continue
+            if not row or not row["timestamp"]: continue
             when, uid, project = str(row.get("timestamp") or ""), str(row.get("uuid") or ""), re.split(r"[\\/]", str(row.get("cwd") or "").rstrip("\\/"))[-1]
             if row.get("type") == "assistant":
                 if row.get("isSidechain"): continue
@@ -174,7 +196,7 @@ ADVICE = {"rule": "worth a rule", "ask once": "hard to undo: at most 'ask once f
 def main():
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--days", type=int, default=30, help="how far back to look (default 30)")
+    cli.add_argument("--days", type=lambda n: max(0, min(int(n), 3650)), default=30, help="how far back to look (default 30)")
     cli.add_argument("--since", help="start date, YYYY-MM-DD")
     cli.add_argument("--topic", choices=list(TOPICS), help="show the questions and answers of one topic")
     cli.add_argument("--json", action="store_true")

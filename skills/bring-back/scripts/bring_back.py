@@ -6,10 +6,18 @@ from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
-SECRETS = [
-    (re.compile(r"(://[^\s/:@]*:)[^\s/@]+@"), r"\1***@"),
-    (re.compile(r"\b(sk-|gh[pousr]_|github_pat_|glpat-|xox[abprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ)[\w\-.]{12,}"), "***"),
-    (re.compile(r"(?i)((?<![\w-])[\w-]{0,60}?(?:password|passwd|secret|token|api[_-]?key)[\w-]{0,60}[\"']?\s*[=:]\s*[\"']?)[^\s\"'&;,]+"), r"\1***"),
+KEYWORD = r"(?:pass(?:word|wd|phrase)|pwd|mots? de passe|mdp|secret|token|jeton|credential|(?:api|access|private)[_-]?key|cl[ée] (?:api|secr[èe]te|priv[ée]e)|(?<![a-z])pass)"
+VALUE = r"(?!\*\*\*)(?:\\?\"[^\"\r\n]*\"?|\\?'[^'\r\n]*'?|[^\s\"'&;]+)"
+SECRETS = [      # each starts at a fixed word and has bounded repeats, so long lines stay quick
+    (re.compile(r"-----BEGIN[^-\r\n]{0,60}PRIVATE KEY[^-\r\n]{0,20}-----.*?(-----END[^-\r\n]{0,60}-----|$(?![\s\S]))", re.S), "***"),
+    (re.compile(r"(://[^\s/:@]{0,200}:)[^\s/@]{1,300}@"), r"\1***@"),
+    (re.compile(r"(?<![A-Za-z0-9])(sk-|gh[pousr]_|github_pat_|glpat-|xox[abeprs]-|npm_|pypi-|hf_|AKIA|ASIA|AIza|eyJ|[sr]k_live_)[\w\-.]{12,}"), "***"),
+    (re.compile(r"(?i)\b(bearer|basic)\s{1,5}[\w\-.=+/~]{6,}"), r"\1 ***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"[\w-]{0,200}\\?[\"']?\s{0,20}(?:=>|:=|[=:])\s{0,20})" + VALUE), r"\1***"),
+    (re.compile(r"(?i)(" + KEYWORD + r"\s{1,5}(?:is|est)\s{1,5}:?\s{0,5})(?=\S{0,200}\d)" + VALUE), r"\1***"),
+    (re.compile(r"(?i)((?<![\w-])--?[\w-]{0,60}?" + KEYWORD + r"[\w-]{0,60}\s{1,5})" + VALUE), r"\1***"),
+    # Long random-looking strings: mixed case and digits, no path separator.
+    (re.compile(r"(?<![\w/\\.-])(?=[\w-]*[a-z])(?=[\w-]*[A-Z])(?=[\w-]*\d)[\w-]{32,}"), "***"),
 ]
 
 def mask(text):
@@ -20,6 +28,8 @@ def norm(path):
     path = str(path).replace("\\", "/")
     if os.name == "nt": path = re.sub(r"^/([a-zA-Z])(?=/)", r"\1:", path)
     return path.lower() if re.match(r"^[a-zA-Z]:", path) else path
+
+def absolute(path): return bool(re.match(r"^([a-zA-Z]:)?[\\/]", path))
 
 def digest(data): return hashlib.sha1(data.replace(b"\r\n", b"\n")).hexdigest()
 
@@ -39,22 +49,27 @@ def read_file(job):
     out, offset = [], 0
     try: handle = open(path, "rb")
     except OSError: return out
-    session = Path(path).stem
+    session, home = Path(path).stem, None
     with handle:
         for line in handle:
             start, offset = offset, offset + len(line)
+            if home is None and b'"cwd":' in line:
+                m = re.search(rb'"cwd":\s*("(?:[^"\\]|\\.){1,1000}")', line)
+                if m: home = json.loads(m[1])
             if b'"originalFile"' not in line and b'"file-history-' not in line: continue
             try: row = json.loads(line)
-            except ValueError: continue
+            except (ValueError, RecursionError): continue
             if not isinstance(row, dict): continue
             if str(row.get("type", "")).startswith("file-history-"):
                 owner = str(row.get("sessionId") or session)
                 for name, b in backups(row):
-                    if not b.get("backupFileName") or not name: continue
+                    if not isinstance(b["backupFileName"], str) or not b["backupFileName"] or not isinstance(name, str) or not name: continue
                     copy = Path(copies) / owner / Path(b["backupFileName"]).name
                     try: data = copy.read_bytes()
                     except OSError: continue
                     parent = b.get("realParentDir")
+                    if not isinstance(parent, str) or not parent: parent = None
+                    if not parent and not absolute(name) and home: name = home.rstrip("\\/") + ("\\" if "\\" in home else "/") + name
                     full = str(parent).rstrip("\\/") + ("\\" if "\\" in str(parent) else "/") + re.split(r"[\\/]", name)[-1] if parent else name
                     out.append((full, str(b.get("backupTime") or ""), digest(data), len(data), "exact copy", ("copy", str(copy))))
                 continue
@@ -89,9 +104,10 @@ def collect(base, since, workers=1):
             if kind == "exact copy": old.update(kind=kind, place=place, size=size)
     for f in found.values():
         f["versions"] = sorted(f["versions"].values(), key=lambda v: v["when"], reverse=True)
-        try: now = digest(Path(f["path"]).read_bytes())
-        except OSError: now = None
-        f["missing"] = not os.path.lexists(f["path"])
+        f["known"] = absolute(f["path"])                              # a bare "src/a.py" could be in any folder
+        try: now = digest(Path(f["path"]).read_bytes()) if f["known"] else None
+        except (OSError, ValueError): now = None
+        f["missing"] = f["known"] and not os.path.lexists(f["path"])
         for v in f["versions"]: v["current"] = v["sha"] == now
     return found
 
@@ -101,7 +117,7 @@ def is_temp(path):
 
 def local(when):
     try: return datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
-    except ValueError: return "date unknown"
+    except (ValueError, OSError, OverflowError): return "date unknown"
 
 def refuse(target):
     """Why this name is not a plain new file, or None. On Windows "a:b" hides data inside file a, and NUL swallows it."""
@@ -114,7 +130,7 @@ def main():
     base = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("name", nargs="?", help="part of a file name or path; without it, lists files that no longer exist")
-    cli.add_argument("--days", type=int, default=30)
+    cli.add_argument("--days", type=lambda n: max(0, min(int(n), 3650)), default=30)
     cli.add_argument("--show", metavar="ID", help="what changed between this version and the file now")
     cli.add_argument("--save", metavar="ID", help="write this version to the path given with --to")
     cli.add_argument("--to", type=Path, help="new file; must not exist")
@@ -143,19 +159,20 @@ def main():
         except OSError: now = b""
         if b"\0" in data[:8000] or b"\0" in now[:8000]: print(f"Binary file: {len(data)} bytes then, {len(now)} now."); return
         lines = lambda b: mask(b.decode("utf-8", "replace").replace("\r\n", "\n")).splitlines()
+        if digest(data) == digest(now): print("Same as the file now." + ("" if data == now else " Only the line endings differ.")); return
         diff = list(difflib.unified_diff(lines(data), lines(now), f"{local(v['when'])}", "now" if not f["missing"] else "now (file missing)", lineterm="", n=2))
         gone, new = (sum(d.startswith(c) for d in diff[2:]) for c in "-+")
         if diff: print(f"Only in this version: {gone} lines (-). Only in the file now: {new} lines (+).\n")
-        print("\n".join(diff[:200]) or "Same as the file now.")
+        print("\n".join(diff[:200]) or "DIFFERENT from the file now, but only in hidden values (a password, a key) or in the final line break.")
         if len(diff) > 200: print(f"... {len(diff) - 200} more lines")
         return
-    if o.name: files = [f for f in found.values() if norm(o.name) in norm(f["path"])]
+    if o.name: files = [f for f in found.values() if norm(o.name).lower() in norm(f["path"]).lower()]
     else: files = [f for f in found.values() if f["missing"] and not is_temp(f["path"])]
-    files.sort(key=lambda f: (norm(re.split(r"[\\/]", f["path"])[-1]) != norm(o.name or ""), [-ord(c) for c in f["versions"][0]["when"]]))
+    files.sort(key=lambda f: (re.split(r"[\\/]", f["path"])[-1].lower() != norm(o.name or "").lower(), [-ord(c) for c in f["versions"][0]["when"]]))
     print(f"BRING-BACK  last {o.days} days   (nothing is changed, times are local)\n")
     print(f"{len(files)} file(s) " + (f"matching '{o.name}'" if o.name else "that Claude Code knew and that no longer exist"))
     for f in files[:15 if o.name else 40]:
-        print(f"\n{f['path']}{'   MISSING' if f['missing'] else ''}")
+        print(f"\n{f['path']}{'   MISSING' if f['missing'] else '' if f['known'] else '   (folder unknown)'}")
         shown = f["versions"][:12 if o.name else 1]
         for v in shown: print(f"  {v['id']}  {local(v['when'])}  {v['size']:>9} bytes  {v['kind']}{'  = file now' if v['current'] else ''}")
         if len(f["versions"]) > len(shown): print(f"  ... {len(f['versions']) - len(shown)} older")
